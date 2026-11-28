@@ -43,12 +43,7 @@ func (s *Service) StartSession(ctx context.Context, name, phone string) (Session
 				return invalid("Nome completo obrigatório para cadastrar o paciente.")
 			}
 
-			patient = domain.Patient{ID: uuid.New(), FullName: name, Phone: phone}
-			if err = r.InsertPatient(ctx, patient); err != nil {
-				return err
-			}
-			// An overlapping onboarding request may have inserted the same phone.
-			patient, err = r.PatientByPhone(ctx, phone)
+			patient, err = registerPatient(ctx, r, name, phone)
 		}
 
 		if err != nil {
@@ -64,6 +59,21 @@ func (s *Service) StartSession(ctx context.Context, name, phone string) (Session
 	})
 
 	return result, err
+}
+
+type patientRegistration interface {
+	PatientByPhone(context.Context, string) (domain.Patient, error)
+	InsertPatient(context.Context, domain.Patient) error
+}
+
+func registerPatient(ctx context.Context, patients patientRegistration, name, phone string) (domain.Patient, error) {
+	patient := domain.Patient{ID: uuid.New(), FullName: name, Phone: phone}
+	if err := patients.InsertPatient(ctx, patient); err != nil {
+		return domain.Patient{}, err
+	}
+
+	// A concurrent registration may already have inserted the same phone.
+	return patients.PatientByPhone(ctx, phone)
 }
 
 func (s *Service) Authenticate(ctx context.Context, token string) (domain.Principal, error) {
