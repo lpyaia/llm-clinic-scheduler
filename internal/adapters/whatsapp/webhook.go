@@ -12,6 +12,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,6 +35,7 @@ var (
 
 type MetaConfig struct {
 	VerifyToken, AppSecret, AccessToken, PhoneNumberID string
+	ClinicLocation                                     *time.Location
 }
 
 type MetaWebhook struct {
@@ -61,10 +63,11 @@ type notification struct {
 }
 
 type incomingMessage struct {
-	From string `json:"from"`
-	ID   string `json:"id"`
-	Type string `json:"type"`
-	Text struct {
+	From      string          `json:"from"`
+	ID        string          `json:"id"`
+	Type      string          `json:"type"`
+	Timestamp json.RawMessage `json:"timestamp"`
+	Text      struct {
 		Body string `json:"body"`
 	} `json:"text"`
 }
@@ -75,6 +78,10 @@ func NewMetaWebhook(
 	if strings.TrimSpace(config.VerifyToken) == "" || strings.TrimSpace(config.AppSecret) == "" ||
 		strings.TrimSpace(config.AccessToken) == "" || !phoneNumberIDPattern.MatchString(config.PhoneNumberID) {
 		return nil, errors.New("verifique as variáveis WHATSAPP_META_* do WhatsApp Cloud API")
+	}
+
+	if config.ClinicLocation == nil {
+		return nil, errors.New("informe o fuso horário da clínica para o WhatsApp")
 	}
 
 	if client == nil {
@@ -198,11 +205,18 @@ func (w *MetaWebhook) reply(ctx context.Context, message incomingMessage) error 
 		return w.sendText(ctx, message, resolution.Reply)
 	}
 
-	conversationID := uuid.NewSHA1(resolution.Principal.PatientID, []byte("whatsapp:meta:"+w.config.PhoneNumberID))
+	date := message.sentDate(w.config.ClinicLocation)
+	if date == "" {
+		return nil
+	}
+
+	key := "whatsapp:meta:" + w.config.PhoneNumberID + ":" + date
+	conversationID := uuid.NewSHA1(resolution.Principal.PatientID, []byte(key))
+	messageID := uuid.NewSHA1(conversationID, []byte(message.ID))
+
 	// Only a revision tied to a proposal the patient saw can grant confirmation authority.
 	out, err := w.assistant.ReplyMessage(ctx, resolution.Principal, agent.MessageInput{
-		ID: uuid.NewSHA1(conversationID, []byte(message.ID)), ConversationID: conversationID,
-		CreateConversation: true, Text: text,
+		ID: messageID, ConversationID: conversationID, CreateConversation: true, Text: text,
 	})
 	if err != nil {
 		var failure *agent.TurnError
@@ -221,4 +235,23 @@ func (w *MetaWebhook) reply(ctx context.Context, message incomingMessage) error 
 	}
 
 	return w.sendText(ctx, message, answer)
+}
+
+func (m incomingMessage) sentDate(location *time.Location) string {
+	var timestamp string
+	if err := json.Unmarshal(m.Timestamp, &timestamp); err != nil {
+		return ""
+	}
+
+	seconds, err := strconv.ParseUint(timestamp, 10, 63)
+	if err != nil || seconds == 0 {
+		return ""
+	}
+
+	sent := time.Unix(int64(seconds), 0).In(location)
+	if sent.Year() < 1 || sent.Year() > 9999 {
+		return ""
+	}
+
+	return sent.Format(time.DateOnly)
 }

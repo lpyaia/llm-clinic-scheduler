@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/lpyaia/llm-clinic-scheduler/internal/adapters/whatsapp"
@@ -17,6 +18,7 @@ func TestMetaVerifiesWebhookSubscription(t *testing.T) {
 	webhook, err := whatsapp.NewMetaWebhook(whatsapp.MetaConfig{
 		VerifyToken: "example-verify-token", AppSecret: "example-app-secret",
 		AccessToken: "example-access-token", PhoneNumberID: "123456789",
+		ClinicLocation: time.UTC,
 	}, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)

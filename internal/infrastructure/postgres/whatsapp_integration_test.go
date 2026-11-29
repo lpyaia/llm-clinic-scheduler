@@ -128,6 +128,7 @@ func TestWhatsAppKnownPatientReceivesOwnAppointments(t *testing.T) {
 		app := httpapi.New(f.service, store.Ping, logger, time.Second*5, assistant)
 		webhook, err := whatsapp.NewMetaWebhook(whatsapp.MetaConfig{
 			PhoneNumberID: phoneID, AppSecret: appSecret, VerifyToken: verifyToken, AccessToken: accessToken,
+			ClinicLocation: f.service.Location,
 		}, store, assistant, graph)
 		f.must(err)
 		webhook.Register(app)
@@ -151,7 +152,8 @@ func TestWhatsAppKnownPatientReceivesOwnAppointments(t *testing.T) {
 	}
 
 	message := func(sender, id, text string) string {
-		return fmt.Sprintf(`{"type":"text","from":%q,"id":%q,"text":{"body":%q}}`, sender, id, text)
+		return fmt.Sprintf(`{"type":"text","from":%q,"id":%q,"timestamp":"1792479600","text":{"body":%q}}`,
+			sender, id, text)
 	}
 	messages := func(events ...string) string {
 		return `"messages":[` + strings.Join(events, ",") + "]"

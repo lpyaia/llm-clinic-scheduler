@@ -10,6 +10,7 @@ os horários de teste. Preencha `OPENAI_API_KEY` e estas variáveis na `.env` da
 
 | Variável | Valor |
 | --- | --- |
+| `CLINIC_TIMEZONE` | Fuso que define a meia-noite da clínica. O padrão é `America/Sao_Paulo`. |
 | `WHATSAPP_PROVIDER` | `meta` |
 | `WHATSAPP_META_PHONE_NUMBER_ID` | **Phone number ID** do número comercial de teste no painel da Meta |
 | `WHATSAPP_META_VERIFY_TOKEN` | Segredo aleatório escolhido por você para verificar a URL do webhook |
@@ -41,8 +42,12 @@ Para demonstrar uma lista preenchida, use o token de `$session` para criar um at
    completo. Responda no formato **Nome: Maria da Silva** e aguarde a confirmação do cadastro.
 4. Envie **Quais são meus agendamentos?** ao número comercial de teste.
    O agente deve responder no mesmo chat, em português, com os atendimentos do paciente ou a lista vazia.
-5. Envie **Pode repetir?** para testar a continuidade da conversa. A abertura ou entrega da resposta também gera
-   um evento de status, que recebe HTTP 200 sem passar pelo agente.
+5. Peça horários para uma especialidade no período da tarde. Reinicie a aplicação e envie **E de manhã?** no mesmo
+   dia da clínica. A busca deve reaproveitar a especialidade. A entrega da resposta também gera um evento de status,
+   que recebe HTTP 200 sem passar pelo agente.
+6. Depois da meia-noite da clínica, envie **E de manhã?** no mesmo chat. A conversa começa sem a especialidade e
+   as preferências anteriores. Envie **Quais são meus agendamentos?** para conferir que os atendimentos continuam
+   vinculados ao paciente. Para simular a virada de data sem esperar, execute o teste automatizado abaixo.
 
 Consulte a [configuração oficial do webhook da Meta][webhook] e a [referência de mensagens][messages].
 
@@ -54,7 +59,12 @@ Consulte a [configuração oficial do webhook da Meta][webhook] e a [referência
   Eventos sem o telefone de origem, mídias e notificações de status são reconhecidos com HTTP 200.
 - Para números desconhecidos, o cadastro fica pendente no PostgreSQL até a coleta do nome completo. O aplicativo
   vincula o número assinado ao paciente existente ou cria um paciente com esse número. As mensagens de cadastro
-  recebem respostas do backend e o agente atende a partir da próxima mensagem. A sessão usa `identity_verified=false`.
+  recebem respostas do backend e o agente atende a partir da próxima mensagem. O cadastro pode atravessar a meia-noite.
+  A sessão usa `identity_verified=false`.
+- Cada dia de agendamento tem uma conversa por paciente e número comercial. A data vem de `messages[].timestamp`,
+  em segundos Unix, convertido para o fuso da clínica. Entregas atrasadas retomam a conversa da data de envio.
+  Mensagens de agendamento sem timestamp válido recebem HTTP 200 sem executar um turno.
+  Mantenha o mesmo `CLINIC_TIMEZONE` nas instâncias para que as reentregas usem a mesma data.
 - O aplicativo persiste a resposta ou orientação segura de falha antes de chamar a Graph API. O webhook tenta as
   demais mensagens do lote mesmo se um envio falhar, e retorna HTTP 503 ao final se houve falha recuperável.
   Uma reentrega reutiliza os resultados salvos e pode repetir envios. O estado durável de entrega e as
@@ -70,8 +80,9 @@ go test ./internal/adapters/whatsapp
 ./scripts/test-integration.ps1 -run '^TestWhatsApp'
 ```
 
-Os testes de integração usam PostgreSQL e a ferramenta real de consulta de agendamentos. O modelo e a Graph API são
-simulados. Os testes cobrem o cadastro, a resolução do paciente, a retomada e as reentregas concorrentes.
+Os testes de integração enviam webhooks assinados e usam PostgreSQL e as ferramentas reais de agendamento. O modelo
+e a Graph API são simulados. Os testes cobrem cadastro entre datas, retomada no mesmo dia após reinício, virada no
+fuso da clínica, atraso, reentrega e timestamps inválidos.
 
 [webhook]: https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/create-webhook-endpoint
 [messages]: https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages
