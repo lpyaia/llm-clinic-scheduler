@@ -113,65 +113,6 @@ func TestWhatsAppSchedulingUsesTheClinicDayOfTheMessage(t *testing.T) {
 	}
 }
 
-func TestWhatsAppReplaysAcceptedLegacyMessagesAndStartsFreshForNewOnes(t *testing.T) {
-	const (
-		from     = "5511999999999"
-		oldID    = "wamid.legacy"
-		oldText  = "Prefiro horários à tarde com a Dra. Ana"
-		lateText = "Prefiro horários de manhã com a Dra. Ana"
-		before   = "1792465140" // 2026-10-19 23:59:00 in São Paulo.
-	)
-
-	f := setup(t)
-	ctx := context.Background()
-	patient, err := f.service.StartSession(ctx, "Maria Silva", "+"+from)
-	f.must(err)
-
-	f.slot(2, 9)
-	f.slot(2, 14)
-
-	principal := domain.Principal{PatientID: patient.Patient.ID}
-	legacy := uuid.NewSHA1(principal.PatientID, []byte("whatsapp:meta:123"))
-	oldAgent, store := f.assistant(conversationModel(func(context.Context, agent.Request) (agent.Response, error) {
-		return conversationTool("find_available_slots", `{"doctor":"Ana","period":"afternoon"}`), nil
-	}))
-	saved, err := oldAgent.ReplyMessage(ctx, principal, agent.MessageInput{
-		ID: uuid.NewSHA1(legacy, []byte(oldID)), ConversationID: legacy,
-		CreateConversation: true, Text: oldText,
-	})
-	f.must(err)
-	f.must(store.Close())
-
-	if !strings.Contains(saved.Message, "14:00") {
-		t.Fatalf("legacy turn did not save its answer: %s", saved.Message)
-	}
-
-	var turns []string
-
-	model := conversationModel(func(_ context.Context, in agent.Request) (agent.Response, error) {
-		turns = append(turns, in.Messages[len(in.Messages)-1].Content)
-		if len(in.Messages) != 2 {
-			t.Error("a newly delivered message inherited legacy history")
-		}
-
-		return conversationTool("find_available_slots", `{"doctor":"Ana","period":"morning"}`), nil
-	})
-
-	replies := make(chan whatsAppReply, 3)
-	app := f.whatsAppWebhook(model, replies)
-	postWhatsApp(t, app, from, oldID, oldText, before)
-	expectWhatsAppReply(t, replies, from, oldID, saved.Message)
-
-	postWhatsApp(t, app, from, "wamid.new", lateText, before)
-	expectWhatsAppReply(t, replies, from, "wamid.new", "09:00")
-	postWhatsApp(t, app, from, oldID, oldText, before)
-	expectWhatsAppReply(t, replies, from, oldID, saved.Message)
-
-	if len(turns) != 1 || turns[0] != lateText {
-		t.Fatalf("expected only the newly delivered message to start a turn, got %v", turns)
-	}
-}
-
 func TestWhatsAppIgnoresSchedulingMessagesWithoutValidTimestamps(t *testing.T) {
 	const from = "5511999999999"
 

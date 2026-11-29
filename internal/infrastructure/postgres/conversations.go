@@ -25,21 +25,6 @@ type storedConversation struct {
 	ReschedulingSlotID   uuid.UUID
 }
 
-// HasConversationMessage checks the durable acceptance checkpoint without loading conversation history.
-func (s *Store) HasConversationMessage(
-	ctx context.Context,
-	patientID, conversationID, messageID uuid.UUID,
-) (bool, error) {
-	var exists bool
-
-	err := s.db.WithContext(ctx).Raw(`SELECT EXISTS (
-		SELECT 1 FROM conversations WHERE id = ? AND patient_id = ?
-		AND state->'State'->'Messages' @> jsonb_build_array(jsonb_build_object('ID', CAST(? AS text)))
-	)`, conversationID, patientID, messageID.String()).Row().Scan(&exists)
-
-	return exists, err
-}
-
 // Acquire holds a session advisory lock, not a transaction, across the turn.
 // Saves commit independently so a crash cannot restore consumed proposal authority.
 // All instances use the database/schema/conversation key; Release returns the session.

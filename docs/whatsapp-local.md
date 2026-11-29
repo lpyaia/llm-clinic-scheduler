@@ -64,6 +64,7 @@ Consulte a [configuração oficial do webhook da Meta][webhook] e a [referência
 - Cada dia de agendamento tem uma conversa por paciente e número comercial. A data vem de `messages[].timestamp`,
   em segundos Unix, convertido para o fuso da clínica. Entregas atrasadas retomam a conversa da data de envio.
   Mensagens de agendamento sem timestamp válido recebem HTTP 200 sem executar um turno.
+  Mantenha o mesmo `CLINIC_TIMEZONE` nas instâncias para que as reentregas usem a mesma data.
 - O aplicativo persiste a resposta ou orientação segura de falha antes de chamar a Graph API. O webhook tenta as
   demais mensagens do lote mesmo se um envio falhar, e retorna HTTP 503 ao final se houve falha recuperável.
   Uma reentrega reutiliza os resultados salvos e pode repetir envios. O estado durável de entrega e as
@@ -71,14 +72,6 @@ Consulte a [configuração oficial do webhook da Meta][webhook] e a [referência
 - Consultas e busca de horários funcionam por mensagem de texto. Para concluir uma operação com proposta, o canal
   orienta o paciente a falar com a equipe da clínica. A confirmação exige um vínculo com a revisão do resumo entregue.
 - Os logs da aplicação registram rota, status e duração. Use `CLINIC_TRACE_SYNTHETIC=true` somente com dados fictícios.
-
-## Atualizar uma instalação existente
-
-Encerre as instâncias antigas depois de concluir os webhooks em andamento e só então habilite a nova versão.
-Mantenha o mesmo `CLINIC_TIMEZONE` nas instâncias para que as reentregas usem a mesma data.
-As conversas antigas ficam no PostgreSQL. Quando o `wamid` já foi aceito na conversa sem data, a reentrega usa o
-registro de mensagem dessa conversa. As mensagens novas usam a conversa diária, inclusive quando chegam com atraso.
-Essa transição usa os registros existentes, sem exigir uma migração de dados ou um horário de corte.
 
 ## Teste automatizado
 
@@ -89,7 +82,7 @@ go test ./internal/adapters/whatsapp
 
 Os testes de integração enviam webhooks assinados e usam PostgreSQL e as ferramentas reais de agendamento. O modelo
 e a Graph API são simulados. Os testes cobrem cadastro entre datas, retomada no mesmo dia após reinício, virada no
-fuso da clínica, atraso, reentrega, timestamps inválidos e a transição das conversas sem data.
+fuso da clínica, atraso, reentrega e timestamps inválidos.
 
 [webhook]: https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/create-webhook-endpoint
 [messages]: https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages

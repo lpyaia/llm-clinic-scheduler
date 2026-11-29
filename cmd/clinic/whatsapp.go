@@ -8,10 +8,11 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/lpyaia/llm-clinic-scheduler/internal/adapters/whatsapp"
 	"github.com/lpyaia/llm-clinic-scheduler/internal/agent"
+	"github.com/lpyaia/llm-clinic-scheduler/internal/application"
 )
 
 func registerWhatsApp(
-	app *fiber.App, store whatsapp.MetaStore, assistant *agent.Agent, location *time.Location,
+	app *fiber.App, store application.WhatsAppOnboardingStore, assistant *agent.Agent, location *time.Location,
 ) error {
 	provider := os.Getenv("WHATSAPP_PROVIDER")
 	if provider == "" {

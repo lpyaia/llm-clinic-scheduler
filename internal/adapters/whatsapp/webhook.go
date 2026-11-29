@@ -38,18 +38,10 @@ type MetaConfig struct {
 	ClinicLocation                                     *time.Location
 }
 
-type MetaStore interface {
-	application.WhatsAppOnboardingStore
-	// HasConversationMessage reports whether a turn was accepted, including interrupted and failed turns.
-	// Drain old adapters before routing a lookup miss to a daily conversation.
-	HasConversationMessage(ctx context.Context, patientID, conversationID, messageID uuid.UUID) (bool, error)
-}
-
 type MetaWebhook struct {
 	verifyTokenHash [sha256.Size]byte
 	config          MetaConfig
 	onboarding      application.WhatsAppOnboarding
-	store           MetaStore
 	assistant       *agent.Agent
 	client          *http.Client
 }
@@ -81,7 +73,7 @@ type incomingMessage struct {
 }
 
 func NewMetaWebhook(
-	config MetaConfig, store MetaStore, assistant *agent.Agent, client *http.Client,
+	config MetaConfig, store application.WhatsAppOnboardingStore, assistant *agent.Agent, client *http.Client,
 ) (*MetaWebhook, error) {
 	if strings.TrimSpace(config.VerifyToken) == "" || strings.TrimSpace(config.AppSecret) == "" ||
 		strings.TrimSpace(config.AccessToken) == "" || !phoneNumberIDPattern.MatchString(config.PhoneNumberID) {
@@ -105,7 +97,6 @@ func NewMetaWebhook(
 		verifyTokenHash: sha256.Sum256([]byte(config.VerifyToken)),
 		config:          config,
 		onboarding:      application.WhatsAppOnboarding{Store: store},
-		store:           store,
 		assistant:       assistant,
 		client:          client,
 	}, nil
@@ -219,25 +210,13 @@ func (w *MetaWebhook) reply(ctx context.Context, message incomingMessage) error 
 		return nil
 	}
 
-	patientID := resolution.Principal.PatientID
-	key := "whatsapp:meta:" + w.config.PhoneNumberID
-	conversationID := uuid.NewSHA1(patientID, []byte(key))
+	key := "whatsapp:meta:" + w.config.PhoneNumberID + ":" + date
+	conversationID := uuid.NewSHA1(resolution.Principal.PatientID, []byte(key))
 	messageID := uuid.NewSHA1(conversationID, []byte(message.ID))
-
-	// Only messages accepted by the old adapter may return to the undated conversation.
-	legacy, err := w.store.HasConversationMessage(ctx, patientID, conversationID, messageID)
-	if err != nil {
-		return err
-	}
-
-	if !legacy {
-		conversationID = uuid.NewSHA1(patientID, []byte(key+":"+date))
-		messageID = uuid.NewSHA1(conversationID, []byte(message.ID))
-	}
 
 	// Only a revision tied to a proposal the patient saw can grant confirmation authority.
 	out, err := w.assistant.ReplyMessage(ctx, resolution.Principal, agent.MessageInput{
-		ID: messageID, ConversationID: conversationID, CreateConversation: !legacy, Text: text,
+		ID: messageID, ConversationID: conversationID, CreateConversation: true, Text: text,
 	})
 	if err != nil {
 		var failure *agent.TurnError
