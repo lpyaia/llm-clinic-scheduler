@@ -157,7 +157,7 @@ func run(logger *slog.Logger) error {
 	}
 
 	app := httpapi.New(service, store.Ping, logger, timeoutConfig.HTTPRequest, assistant)
-	if err := registerWhatsApp(app, store, assistant); err != nil {
+	if err := registerWhatsApp(app, store, assistant, loc); err != nil {
 		return err
 	}
 
