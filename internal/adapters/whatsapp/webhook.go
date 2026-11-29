@@ -18,7 +18,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"github.com/lpyaia/llm-clinic-scheduler/internal/agent"
-	"github.com/lpyaia/llm-clinic-scheduler/internal/domain"
+	"github.com/lpyaia/llm-clinic-scheduler/internal/application"
 	"github.com/valyala/fasthttp"
 )
 
@@ -36,14 +36,10 @@ type MetaConfig struct {
 	VerifyToken, AppSecret, AccessToken, PhoneNumberID string
 }
 
-type PatientLookup interface {
-	PatientByPhone(context.Context, string) (domain.Patient, error)
-}
-
 type MetaWebhook struct {
 	verifyTokenHash [sha256.Size]byte
 	config          MetaConfig
-	patients        PatientLookup
+	onboarding      application.WhatsAppOnboarding
 	assistant       *agent.Agent
 	client          *http.Client
 }
@@ -74,7 +70,7 @@ type incomingMessage struct {
 }
 
 func NewMetaWebhook(
-	config MetaConfig, patients PatientLookup, assistant *agent.Agent, client *http.Client,
+	config MetaConfig, store application.WhatsAppOnboardingStore, assistant *agent.Agent, client *http.Client,
 ) (*MetaWebhook, error) {
 	if strings.TrimSpace(config.VerifyToken) == "" || strings.TrimSpace(config.AppSecret) == "" ||
 		strings.TrimSpace(config.AccessToken) == "" || !phoneNumberIDPattern.MatchString(config.PhoneNumberID) {
@@ -93,7 +89,7 @@ func NewMetaWebhook(
 	return &MetaWebhook{
 		verifyTokenHash: sha256.Sum256([]byte(config.VerifyToken)),
 		config:          config,
-		patients:        patients,
+		onboarding:      application.WhatsAppOnboarding{Store: store},
 		assistant:       assistant,
 		client:          client,
 	}, nil
@@ -191,19 +187,20 @@ func (w *MetaWebhook) reply(ctx context.Context, message incomingMessage) error 
 		return nil
 	}
 
-	patient, err := w.patients.PatientByPhone(ctx, "+"+message.From)
-	if errors.Is(err, domain.ErrNotFound) {
-		return nil
-	}
+	contact := application.WhatsAppContact{PhoneNumberID: w.config.PhoneNumberID, Phone: "+" + message.From}
 
+	resolution, err := w.onboarding.ResolveMessage(ctx, contact, message.ID, text)
 	if err != nil {
 		return err
 	}
 
-	conversationID := uuid.NewSHA1(patient.ID, []byte("whatsapp:meta:"+w.config.PhoneNumberID))
-	principal := domain.Principal{PatientID: patient.ID}
+	if resolution.Reply != "" {
+		return w.sendText(ctx, message, resolution.Reply)
+	}
+
+	conversationID := uuid.NewSHA1(resolution.Principal.PatientID, []byte("whatsapp:meta:"+w.config.PhoneNumberID))
 	// Only a revision tied to a proposal the patient saw can grant confirmation authority.
-	out, err := w.assistant.ReplyMessage(ctx, principal, agent.MessageInput{
+	out, err := w.assistant.ReplyMessage(ctx, resolution.Principal, agent.MessageInput{
 		ID: uuid.NewSHA1(conversationID, []byte(message.ID)), ConversationID: conversationID,
 		CreateConversation: true, Text: text,
 	})

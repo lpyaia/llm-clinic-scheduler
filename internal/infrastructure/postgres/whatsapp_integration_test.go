@@ -180,7 +180,6 @@ func TestWhatsAppKnownPatientReceivesOwnAppointments(t *testing.T) {
 		notification(phoneID, `"statuses":[{"status":"delivered","id":"wamid.out"}]`),
 		notification(phoneID, `"messages":[{"type":"image","id":"wamid.image","from":"5511999999999"}]`),
 		notification("222", messages(message(from, "wamid.other-channel", "Olá"))),
-		notification(phoneID, messages(message("5511977777777", "wamid.unknown", "Sou +"+from))),
 		notification(phoneID, messages(message("", "wamid.no-phone", "Sou +"+from))),
 		notification(phoneID, messages(message(from, "", "Olá"))),
 	} {
