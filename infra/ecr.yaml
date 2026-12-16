@@ -1,0 +1,14 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Private image repository for the clinic scheduler demo
+
+Resources:
+  ClinicRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: clinic-scheduler-demo
+      ImageTagMutability: IMMUTABLE
+      EmptyOnDelete: true
+
+Outputs:
+  RepositoryUri:
+    Value: !GetAtt ClinicRepository.RepositoryUri
