@@ -1,0 +1,84 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Public HTTPS webhook for the clinic scheduler demo
+
+Parameters:
+  AppSubnetId:
+    Type: AWS::EC2::Subnet::Id
+  VpcLinkSecurityGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+  CloudMapServiceArn:
+    Type: String
+
+Resources:
+  WebhookApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: clinic-scheduler-demo-webhook
+      ProtocolType: HTTP
+
+  WebhookVpcLink:
+    Type: AWS::ApiGatewayV2::VpcLink
+    Properties:
+      Name: clinic-scheduler-demo
+      SubnetIds:
+        - !Ref AppSubnetId
+      SecurityGroupIds:
+        - !Ref VpcLinkSecurityGroupId
+
+  WebhookIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref WebhookApi
+      IntegrationType: HTTP_PROXY
+      IntegrationMethod: ANY
+      IntegrationUri: !Ref CloudMapServiceArn
+      ConnectionType: VPC_LINK
+      ConnectionId: !Ref WebhookVpcLink
+      PayloadFormatVersion: "1.0"
+      RequestParameters:
+        "overwrite:path": "$request.path"
+
+  VerifyWebhookRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WebhookApi
+      RouteKey: GET /webhooks/whatsapp
+      AuthorizationType: NONE
+      Target: !Sub "integrations/${WebhookIntegration}"
+
+  ReceiveWebhookRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref WebhookApi
+      RouteKey: POST /webhooks/whatsapp
+      AuthorizationType: NONE
+      Target: !Sub "integrations/${WebhookIntegration}"
+
+  GatewayLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/apigateway/clinic-scheduler-demo
+      RetentionInDays: 3
+
+  WebhookStage:
+    Type: AWS::ApiGatewayV2::Stage
+    DependsOn:
+      - VerifyWebhookRoute
+      - ReceiveWebhookRoute
+    Properties:
+      ApiId: !Ref WebhookApi
+      StageName: "$default"
+      AutoDeploy: true
+      AccessLogSettings:
+        DestinationArn: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:${GatewayLogs}"
+        Format: >-
+          {"requestId":"$context.requestId","route":"$context.routeKey","status":"$context.status",
+          "backendStatus":"$context.integration.status","latencyMs":"$context.responseLatency"}
+
+Outputs:
+  ApiEndpoint:
+    Value: !GetAtt WebhookApi.ApiEndpoint
+  WebhookUrl:
+    Value: !Sub "${WebhookApi.ApiEndpoint}/webhooks/whatsapp"
+  VpcLinkId:
+    Value: !Ref WebhookVpcLink

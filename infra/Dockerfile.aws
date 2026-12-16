@@ -1,0 +1,13 @@
+# syntax=docker/dockerfile:1
+ARG CLINIC_IMAGE=clinic-scheduler:local
+
+FROM ${CLINIC_IMAGE} AS runtime
+ADD --chmod=0444 https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /rds-ca.pem
+ENV PGSSLROOTCERT=/rds-ca.pem PGSSLMODE=verify-full
+COPY --from=busybox:1.37.0-musl /bin/busybox /busybox
+
+FROM postgres:17-bookworm AS db-init
+COPY --from=runtime /clinic /clinic
+COPY --from=runtime /rds-ca.pem /rds-ca.pem
+ENV PGSSLROOTCERT=/rds-ca.pem PGSSLMODE=verify-full
+USER postgres

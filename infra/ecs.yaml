@@ -1,0 +1,123 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: ECS cluster and database setup task for the clinic scheduler demo
+
+Parameters:
+  DbHost:
+    Type: String
+  DbAdminSecretArn:
+    Type: String
+  DbInitImage:
+    Type: String
+
+Resources:
+  ClinicCluster:
+    Type: AWS::ECS::Cluster
+
+  AppDbSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"clinic_app"}'
+        GenerateStringKey: password
+        PasswordLength: 32
+
+  DbInitLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /ecs/clinic-scheduler-demo/db-init
+      RetentionInDays: 3
+
+  DbInitExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      Policies:
+        - PolicyName: ReadDatabaseSecrets
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource:
+                  - !Ref DbAdminSecretArn
+                  - !Ref AppDbSecret
+
+  DbInitTask:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: clinic-scheduler-demo-db-init
+      RequiresCompatibilities:
+        - FARGATE
+      NetworkMode: awsvpc
+      Cpu: '256'
+      Memory: '512'
+      RuntimePlatform:
+        OperatingSystemFamily: LINUX
+        CpuArchitecture: X86_64
+      ExecutionRoleArn: !GetAtt DbInitExecutionRole.Arn
+      ContainerDefinitions:
+        - Name: db-init
+          Image: !Ref DbInitImage
+          Essential: true
+          Environment:
+            - Name: PGHOST
+              Value: !Ref DbHost
+            - Name: PGDATABASE
+              Value: clinic
+            - Name: DATABASE_URL
+              Value: sslmode=verify-full
+            - Name: CLINIC_TIMEZONE
+              Value: America/Sao_Paulo
+          Secrets:
+            - Name: PGUSER
+              ValueFrom: !Sub '${DbAdminSecretArn}:username::'
+            - Name: PGPASSWORD
+              ValueFrom: !Sub '${DbAdminSecretArn}:password::'
+            - Name: CLINIC_DB_PASSWORD
+              ValueFrom: !Sub '${AppDbSecret}:password::'
+          EntryPoint: ["/bin/sh", "-ec"]
+          Command:
+            - |
+              /clinic migrate
+              /clinic seed
+
+              psql -X -v ON_ERROR_STOP=1 --single-transaction -f - <<'SQL'
+              SELECT 'CREATE ROLE clinic_app LOGIN'
+              WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'clinic_app')
+              \gexec
+              GRANT USAGE ON SCHEMA public TO clinic_app;
+              GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO clinic_app;
+              REVOKE ALL ON TABLE public.goose_db_version FROM clinic_app;
+              SQL
+
+              printf '%s\n%s\n' "$CLINIC_DB_PASSWORD" "$CLINIC_DB_PASSWORD" |
+                psql -X -v ON_ERROR_STOP=1 -c '\password clinic_app'
+
+              PGUSER=clinic_app PGPASSWORD="$CLINIC_DB_PASSWORD" psql -X -v ON_ERROR_STOP=1 <<'SQL'
+              SELECT current_user AS db_user,
+                     (SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid()) AS tls,
+                     (SELECT extversion FROM pg_extension WHERE extname = 'vector') AS vector_version,
+                     (SELECT count(*) FROM public.slots) AS seeded_slots;
+              SQL
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref DbInitLogs
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: task
+
+Outputs:
+  ClusterName:
+    Value: !Ref ClinicCluster
+  DbInitTaskArn:
+    Value: !Ref DbInitTask
+  AppDbSecretArn:
+    Value: !Ref AppDbSecret
